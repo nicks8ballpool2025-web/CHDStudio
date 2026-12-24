@@ -99,7 +99,7 @@ public sealed class MainActivity : Activity
         var pickPs2Iso = new Button(this) { Text = "Choose an existing PS2 ISO" };
         pickPs2Iso.Click += (_, _) => PickSingle(PickPs2IsoRequest);
         root.AddView(pickPs2Iso);
-        ps2Title = new EditText(this) { Hint = "Game title (optional; automatic if blank)", SingleLine = true };
+        ps2Title = new EditText(this) { Hint = "Game title (optional; automatic if blank)" };
         root.AddView(ps2Title);
         ps2Core = new Spinner(this);
         ps2Core.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, new[] { "Jak v2 (recommended)", "Rogue v1" });
@@ -440,7 +440,7 @@ public sealed class MainActivity : Activity
                     Input = inputPath, Out = outputDir,
                     Emu = ps2Core.SelectedItemPosition == 1 ? "Rogue v1" : "Jak v2",
                     Title = string.IsNullOrWhiteSpace(ps2Title.Text) ? null : ps2Title.Text.Trim(),
-                    MaxThreads = Math.Max(1, Environment.ProcessorCount / 2)
+                    MaxThreads = Math.Max(1, System.Environment.ProcessorCount / 2)
                 };
                 var result = await Task.Run(() => Ps2Fpkg.Converter.Run(options, message => RunOnUiThread(() => status.Text = message)));
                 await using var source = File.OpenRead(result.PkgPath);
