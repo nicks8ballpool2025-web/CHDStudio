@@ -4,6 +4,7 @@ using Android.OS;
 using Android.Provider;
 using Android.Widget;
 using CHDSharp;
+using CHDSharp.Models;
 using System.IO.Compression;
 
 namespace CHDStudioMobile;
@@ -33,12 +34,15 @@ public sealed class MainActivity : Activity
     Button pickBinsButton = null!;
     Button convertCueButton = null!;
     Button packageCueButton = null!;
+    Button inspectChdButton = null!;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
         var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
         root.SetPadding(32, 40, 32, 24);
+        var scroll = new ScrollView(this);
+        scroll.AddView(root);
         root.AddView(new TextView(this) {
             Text = "CHD Studio Mobile",
             TextSize = 26,
@@ -57,6 +61,10 @@ public sealed class MainActivity : Activity
         exportButton = new Button(this) { Text = "Export CHD to BIN/CUE ZIP", Enabled = false };
         exportButton.Click += (_, _) => SaveArchive();
         root.AddView(exportButton);
+
+        inspectChdButton = new Button(this) { Text = "Inspect CHD tracks and image info", Enabled = false };
+        inspectChdButton.Click += (_, _) => InspectSelectedChd();
+        root.AddView(inspectChdButton);
 
         root.AddView(new TextView(this) { Text = "CUE + multiple BIN files to ISO", TextSize = 18 });
         var pickCue = new Button(this) { Text = "Choose CUE sheet" };
@@ -79,7 +87,43 @@ public sealed class MainActivity : Activity
             Text = "ISO conversion extracts the first data track and cannot represent Mode 2 Form 2 sectors. Use the ZIP option to preserve the original CUE and all selected BIN files, including audio and mixed sector formats.",
             TextSize = 13
         });
-        SetContentView(root);
+        SetContentView(scroll);
+    }
+
+    async void InspectSelectedChd()
+    {
+        if (selectedChdPath is null) return;
+        inspectChdButton.Enabled = false;
+        status.Text = "Reading CHD header and track information…";
+        try
+        {
+            var path = selectedChdPath;
+            var report = await Task.Run(() =>
+            {
+                var error = ChdFile.Open(path, out var chd);
+                if (error != ChdError.Chderrnone || chd is null)
+                    throw new InvalidDataException($"CHD could not be opened ({error}).");
+                using (chd)
+                {
+                    var tracks = chd.Tracks ?? throw new InvalidDataException("No CD track metadata is present.");
+                    if (tracks.Count == 0) return "CHD opened successfully, but contains no CD tracks.";
+                    var lines = new List<string> { $"Tracks: {tracks.Count}" };
+                    long totalFrames = 0;
+                    for (var i = 0; i < tracks.Count; i++)
+                    {
+                        var track = tracks[i];
+                        totalFrames += track.Frames;
+                        lines.Add($"Track {i + 1}: {track.GetTypeString()} — {track.Frames:N0} frames, {track.TrackType}");
+                    }
+                    lines.Add($"Total track frames: {totalFrames:N0}");
+                    lines.Add("This is metadata inspection, not a full integrity verification.");
+                    return string.Join("\n", lines);
+                }
+            });
+            status.Text = report;
+        }
+        catch (Exception ex) { status.Text = $"CHD inspection failed: {ex.Message}"; }
+        finally { inspectChdButton.Enabled = selectedChdPath is not null; }
     }
 
     void PickSingle(int request)
@@ -164,6 +208,7 @@ public sealed class MainActivity : Activity
                 selectedChdPath = await CopyUriToCache(chdUri, selectedChdName);
                 status.Text = $"Selected CHD: {selectedChdName}";
                 exportButton.Enabled = true;
+                inspectChdButton.Enabled = true;
             }
             catch (Exception ex) { status.Text = $"Could not open CHD: {ex.Message}"; }
         }
