@@ -43,14 +43,16 @@ jobs:
           echo "CHD_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
       - name: Build and sign Android APK
         run: |
-          dotnet publish android-dotnet/CHDStudioMobile.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$CHD_KEYSTORE" -p:AndroidSigningKeyAlias=chdstudio -p:AndroidSigningKeyPass="$CHD_KEY_PASSWORD" -p:AndroidSigningStorePass="$CHD_STORE_PASSWORD"
+          dotnet publish android-dotnet/CHDStudioMobile.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk
       - name: Locate and verify signed APK
         id: apk
         run: |
           APK="$(find android-dotnet/bin/Release/net11.0-android -type f -name '*.apk' | head -n 1)"
           test -n "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          echo "path=$APK" >> "$GITHUB_OUTPUT"
+          SIGNED_APK="${APK%.apk}-signed.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$CHD_KEYSTORE" --ks-key-alias chdstudio --ks-pass "pass:$CHD_STORE_PASSWORD" --key-pass "pass:$CHD_KEY_PASSWORD" --out "$SIGNED_APK" "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$SIGNED_APK"
+          echo "path=$SIGNED_APK" >> "$GITHUB_OUTPUT"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
