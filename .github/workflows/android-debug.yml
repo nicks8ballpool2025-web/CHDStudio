@@ -20,7 +20,10 @@ jobs:
           dotnet-version: "11.0.x"
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools, platforms;android-35, build-tools;35.0.0'
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
       - name: Install .NET Android workload
         run: dotnet workload install android
       - name: Build Android APK
