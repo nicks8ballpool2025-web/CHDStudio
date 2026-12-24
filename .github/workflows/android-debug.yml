@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "android/**"
+      - "android-dotnet/**"
       - ".github/workflows/android-debug.yml"
 jobs:
   build:
@@ -13,14 +14,24 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build debug APK
-        working-directory: android
-        run: gradle assembleDebug
+          java-version: "21"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - uses: android-actions/setup-android@v3
+      - name: Install .NET Android workload
+        run: dotnet workload install android
+      - name: Build Android APK
+        run: dotnet publish android-dotnet/CHDStudioMobile.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk
+      - name: Locate APK
+        id: apk
+        run: |
+          APK="$(find android-dotnet/bin/Release/net11.0-android -type f -name '*Signed.apk' -o -name '*.apk' | head -n 1)"
+          test -n "$APK"
+          echo "path=$APK" >> "$GITHUB_OUTPUT"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CHD-Studio-Mobile-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.apk.outputs.path }}
           if-no-files-found: error
