@@ -26,6 +26,20 @@ jobs:
       - name: Fetch PS2 fPKG engine and prepare LibOrbisPkg
         run: |
           git clone --depth 1 https://github.com/spiral009/easy-ps2-fpkg.git .build/easy-ps2-fpkg
+          # GitHub release downloads can reject the library's custom UA on some networks.
+          # Match the browser UA used by the upstream setup script.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path(".build/easy-ps2-fpkg/src/Ps2Fpkg.Core/Converter.cs")
+          source = p.read_text()
+          source = source.replace(
+              'const string Ua = "easy-ps2-fpkg (+https://github.com/spiral009/easy-ps2-fpkg)";',
+              'const string Ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36";')
+          source = source.replace(
+              '            resp.EnsureSuccessStatusCode();',
+              '            if (!resp.IsSuccessStatusCode) throw new Exception($"Asset server returned HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).");')
+          p.write_text(source)
+          PY
           bash .build/easy-ps2-fpkg/scripts/fetch-liborbispkg.sh
       - name: Install Android SDK packages
         run: |
