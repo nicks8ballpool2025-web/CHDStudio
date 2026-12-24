@@ -25,10 +25,17 @@ public sealed class MainActivity : Activity
     const int SaveIsoRequest = 1006;
     const int SaveCueArchiveRequest = 1007;
     const int PickZipRequest = 1008;
+    const int PickPs2IsoRequest = 1009;
+    const int SavePkgRequest = 1010;
     string? selectedChdName;
     string? selectedChdPath;
     string? selectedCueName;
     string? selectedCuePath;
+    string? lastCreatedIsoPath;
+    string? selectedPs2IsoPath;
+    EditText ps2Title = null!;
+    Spinner ps2Core = null!;
+    Button createPkgButton = null!;
     readonly Dictionary<string, string> selectedBins = new(StringComparer.OrdinalIgnoreCase);
     TextView status = null!;
     Button exportButton = null!;
@@ -86,6 +93,21 @@ public sealed class MainActivity : Activity
         packageCueButton = new Button(this) { Text = "Package original CUE + BIN files into ZIP", Enabled = false };
         packageCueButton.Click += (_, _) => SaveCueArchive();
         root.AddView(packageCueButton);
+
+        root.AddView(new TextView(this) { Text = "PS2 fPKG creation (optional second stage)", TextSize = 18 });
+        root.AddView(new TextView(this) { Text = "Turn a PS2 ISO into a PS4/PS5 installable .pkg for a compatible jailbroken console. This does not install or run the package on Android. First use requires downloading about 109 MB of emulator assets.", TextSize = 13 });
+        var pickPs2Iso = new Button(this) { Text = "Choose an existing PS2 ISO" };
+        pickPs2Iso.Click += (_, _) => PickSingle(PickPs2IsoRequest);
+        root.AddView(pickPs2Iso);
+        ps2Title = new EditText(this) { Hint = "Game title (optional; automatic if blank)", SingleLine = true };
+        root.AddView(ps2Title);
+        ps2Core = new Spinner(this);
+        ps2Core.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, new[] { "Jak v2 (recommended)", "Rogue v1" });
+        ps2Core.SetSelection(0);
+        root.AddView(ps2Core);
+        createPkgButton = new Button(this) { Text = "Create PS2 fPKG from last ISO", Enabled = false };
+        createPkgButton.Click += (_, _) => SavePkgDocument();
+        root.AddView(createPkgButton);
 
         root.AddView(new TextView(this) {
             Text = "ISO conversion extracts the first data track. Mode 2 Form 2 sectors are converted lossily (only 2048 of 2324 user bytes are kept). Use the ZIP option to preserve the original CUE and all selected BIN files, including audio and every sector byte.",
@@ -195,6 +217,17 @@ public sealed class MainActivity : Activity
         StartActivityForResult(intent, SaveIsoRequest);
     }
 
+    void SavePkgDocument()
+    {
+        var input = lastCreatedIsoPath is not null && File.Exists(lastCreatedIsoPath) ? lastCreatedIsoPath : selectedPs2IsoPath;
+        if (input is null || !File.Exists(input)) return;
+        var intent = new Intent(Intent.ActionCreateDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType("application/octet-stream");
+        intent.PutExtra(Intent.ExtraTitle, Path.GetFileNameWithoutExtension(input) + ".pkg");
+        StartActivityForResult(intent, SavePkgRequest);
+    }
+
     void SaveCueArchive()
     {
         var name = Path.GetFileNameWithoutExtension(selectedCueName ?? "disc");
@@ -256,6 +289,17 @@ public sealed class MainActivity : Activity
                 status.Text = $"CUE selected: {selectedCueName}. Now select every BIN file referenced by this CUE.";
             }
             catch (Exception ex) { status.Text = $"Could not open CUE: {ex.Message}"; }
+        }
+        else if (requestCode == PickPs2IsoRequest && data.Data is Android.Net.Uri ps2IsoUri)
+        {
+            try
+            {
+                selectedPs2IsoPath = await CopyUriToCache(ps2IsoUri, DisplayName(ps2IsoUri));
+                createPkgButton.Text = "Create PS2 fPKG from selected ISO";
+                createPkgButton.Enabled = true;
+                status.Text = "PS2 ISO selected. Ready to create an installable fPKG.";
+            }
+            catch (Exception ex) { status.Text = $"Could not open PS2 ISO: {ex.Message}"; }
         }
         else if (requestCode == PickZipRequest && data.Data is Android.Net.Uri zipUri)
         {
@@ -369,13 +413,46 @@ public sealed class MainActivity : Activity
                 await using var source = File.OpenRead(tempIso);
                 await using var destination = ContentResolver!.OpenOutputStream(outputUri) ?? throw new IOException("Could not create the ISO file.");
                 await source.CopyToAsync(destination);
+                lastCreatedIsoPath = tempIso;
+                createPkgButton.Text = "Create PS2 fPKG from last ISO";
+                createPkgButton.Enabled = true;
                 status.Text = form2Sectors > 0
-                    ? $"ISO created with a warning: {form2Sectors:N0} Mode 2 Form 2 sector(s) were shortened from 2324 to 2048 bytes. This is lossy; keep the original CUE/BIN ZIP for full preservation."
-                    : "CUE/BIN to ISO conversion complete.";
+                    ? $"ISO created with a warning: {form2Sectors:N0} Mode 2 Form 2 sector(s) were shortened from 2324 to 2048 bytes. Keep the original CUE/BIN ZIP for full preservation. The ISO is ready for the optional PS2 fPKG stage."
+                    : "CUE/BIN to ISO conversion complete. The ISO is ready for the optional PS2 fPKG stage.";
                 try { File.Delete(tempIso); } catch { }
             }
             catch (Exception ex) { status.Text = $"CUE conversion failed: {ex.Message}"; }
             finally { convertCueButton.Enabled = selectedCuePath is not null && selectedBins.Count > 0; }
+        }
+        else if (requestCode == SavePkgRequest && data.Data is Android.Net.Uri pkgUri)
+        {
+            var inputPath = lastCreatedIsoPath is not null && File.Exists(lastCreatedIsoPath) ? lastCreatedIsoPath : selectedPs2IsoPath;
+            if (inputPath is null || !File.Exists(inputPath)) { status.Text = "The ISO is no longer available. Choose it again."; return; }
+            createPkgButton.Enabled = false;
+            status.Text = "Preparing PS2 fPKG. First run downloads about 109 MB of emulator assets. Packaging may take a while and use substantial CPU."; 
+            var outputDir = Path.Combine(CacheDir!.AbsolutePath, "ps2fpkg-output-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(outputDir);
+                var options = new Ps2Fpkg.ConvertOptions
+                {
+                    Input = inputPath, Out = outputDir,
+                    Emu = ps2Core.SelectedItemPosition == 1 ? "Rogue v1" : "Jak v2",
+                    Title = string.IsNullOrWhiteSpace(ps2Title.Text) ? null : ps2Title.Text.Trim(),
+                    MaxThreads = Math.Max(1, Environment.ProcessorCount / 2)
+                };
+                var result = await Task.Run(() => Ps2Fpkg.Converter.Run(options, message => RunOnUiThread(() => status.Text = message)));
+                await using var source = File.OpenRead(result.PkgPath);
+                await using var destination = ContentResolver!.OpenOutputStream(pkgUri) ?? throw new IOException("Could not create the PKG file.");
+                await source.CopyToAsync(destination);
+                status.Text = $"PS2 fPKG saved. Title: {result.Title}; serial: {result.Serial}; size: {Ps2Fpkg.Converter.Hsize(result.Size)}; SHA-256: {result.Sha256}. Install only on a compatible jailbroken PS4/PS5.";
+            }
+            catch (Exception ex) { status.Text = $"PS2 fPKG creation failed: {ex.Message}"; }
+            finally
+            {
+                try { Directory.Delete(outputDir, true); } catch { }
+                createPkgButton.Enabled = (lastCreatedIsoPath is not null && File.Exists(lastCreatedIsoPath)) || (selectedPs2IsoPath is not null && File.Exists(selectedPs2IsoPath));
+            }
         }
         else if (requestCode == SaveArchiveRequest && selectedChdPath is not null && data.Data is Android.Net.Uri archiveUri)
         {
