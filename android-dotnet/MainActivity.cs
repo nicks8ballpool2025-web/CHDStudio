@@ -36,6 +36,7 @@ public sealed class MainActivity : Activity
     EditText ps2Title = null!;
     Spinner ps2Core = null!;
     Button createPkgButton = null!;
+    Button downloadAssetsButton = null!;
     readonly Dictionary<string, string> selectedBins = new(StringComparer.OrdinalIgnoreCase);
     TextView status = null!;
     Button exportButton = null!;
@@ -96,6 +97,9 @@ public sealed class MainActivity : Activity
 
         root.AddView(new TextView(this) { Text = "PS2 fPKG creation (optional second stage)", TextSize = 18 });
         root.AddView(new TextView(this) { Text = "Turn a PS2 ISO into a PS4/PS5 installable .pkg for a compatible jailbroken console. This does not install or run the package on Android. First use requires downloading about 109 MB of emulator assets.", TextSize = 13 });
+        downloadAssetsButton = new Button(this) { Text = "Download PS2 assets (first use)" };
+        downloadAssetsButton.Click += (_, _) => DownloadPs2Assets();
+        root.AddView(downloadAssetsButton);
         var pickPs2Iso = new Button(this) { Text = "Choose an existing PS2 ISO" };
         pickPs2Iso.Click += (_, _) => PickSingle(PickPs2IsoRequest);
         root.AddView(pickPs2Iso);
@@ -215,6 +219,29 @@ public sealed class MainActivity : Activity
         intent.SetType("application/octet-stream");
         intent.PutExtra(Intent.ExtraTitle, name + ".iso");
         StartActivityForResult(intent, SaveIsoRequest);
+    }
+
+    string Ps2AssetsDirectory => Path.Combine(FilesDir!.AbsolutePath, "ps2fpkg", "assets");
+
+    async void DownloadPs2Assets()
+    {
+        downloadAssetsButton.Enabled = false;
+        status.Text = "Downloading PS2 emulator assets (~109 MB). Keep CHD Studio open and use a stable Wi-Fi connection…";
+        try
+        {
+            var assetsDir = Ps2AssetsDirectory;
+            var resolved = await Task.Run(() => Ps2Fpkg.Converter.ResolveAssets(
+                new Ps2Fpkg.ConvertOptions { AssetsDir = assetsDir },
+                message => RunOnUiThread(() => status.Text = message)));
+            var emulators = Ps2Fpkg.Converter.ListEmus(resolved);
+            if (emulators.Length == 0) throw new InvalidDataException("The download completed, but no emulator folders were found.");
+            status.Text = $"PS2 assets ready. Available emulator profiles: {string.Join(", ", emulators)}. You can now create an fPKG.";
+        }
+        catch (Exception ex)
+        {
+            status.Text = $"PS2 asset download failed: {ex.GetBaseException().Message}\nCheck your internet connection and available phone storage, then tap Download PS2 assets to retry.";
+        }
+        finally { downloadAssetsButton.Enabled = true; }
     }
 
     void SavePkgDocument()
@@ -437,7 +464,7 @@ public sealed class MainActivity : Activity
                 Directory.CreateDirectory(outputDir);
                 var options = new Ps2Fpkg.ConvertOptions
                 {
-                    Input = inputPath, Out = outputDir,
+                    Input = inputPath, Out = outputDir, AssetsDir = Ps2AssetsDirectory,
                     Emu = ps2Core.SelectedItemPosition == 1 ? "Rogue v1" : "Jak v2",
                     Title = string.IsNullOrWhiteSpace(ps2Title.Text) ? null : ps2Title.Text.Trim(),
                     MaxThreads = Math.Max(1, System.Environment.ProcessorCount / 2)
