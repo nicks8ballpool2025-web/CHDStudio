@@ -1,0 +1,1 @@
+The Android SDK workflow was corrected to install platform-tools, Android platform 35, and build-tools 35.0.0. This file also records the current build milestone: CHD-to-ISO data-track conversion is an early implementation and needs validation against sample images.
