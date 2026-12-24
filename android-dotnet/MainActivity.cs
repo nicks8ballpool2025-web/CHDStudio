@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Content;
 using Android.OS;
+using Android.Provider;
 using Android.Widget;
 using CHDSharp;
 using System.IO.Compression;
@@ -18,10 +19,18 @@ public sealed class MainActivity : Activity
 {
     const int PickChdRequest = 1001;
     const int SaveArchiveRequest = 1003;
+    const int PickCueRequest = 1004;
+    const int PickBinsRequest = 1005;
+    const int SaveIsoRequest = 1006;
     string? selectedChdName;
     string? selectedChdPath;
+    string? selectedCueName;
+    string? selectedCuePath;
+    readonly Dictionary<string, string> selectedBins = new(StringComparer.OrdinalIgnoreCase);
     TextView status = null!;
     Button exportButton = null!;
+    Button pickBinsButton = null!;
+    Button convertCueButton = null!;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -34,28 +43,54 @@ public sealed class MainActivity : Activity
             Typeface = Android.Graphics.Typeface.Create("sans-serif-medium", Android.Graphics.TypefaceStyle.Normal)
         });
         root.AddView(new TextView(this) { Text = "PlayStation disc-image tools", TextSize = 16 });
-        var pick = new Button(this) { Text = "Choose CHD file" };
-        pick.Click += (_, _) => PickChd();
-        root.AddView(pick);
-        status = new TextView(this) { Text = "Select a PlayStation CHD image to extract its tracks.", TextSize = 15 };
-        status.SetPadding(0, 20, 0, 20);
+
+        var pickChd = new Button(this) { Text = "Choose CHD file" };
+        pickChd.Click += (_, _) => PickSingle(PickChdRequest);
+        root.AddView(pickChd);
+
+        status = new TextView(this) { Text = "Choose a CHD to export, or a CUE sheet and its BIN file(s) to create an ISO.", TextSize = 15 };
+        status.SetPadding(0, 16, 0, 16);
         root.AddView(status);
+
         exportButton = new Button(this) { Text = "Export CHD to BIN/CUE ZIP", Enabled = false };
         exportButton.Click += (_, _) => SaveArchive();
         root.AddView(exportButton);
+
+        root.AddView(new TextView(this) { Text = "CUE + multiple BIN files to ISO", TextSize = 18 });
+        var pickCue = new Button(this) { Text = "Choose CUE sheet" };
+        pickCue.Click += (_, _) => PickSingle(PickCueRequest);
+        root.AddView(pickCue);
+
+        pickBinsButton = new Button(this) { Text = "Choose BIN file(s)", Enabled = false };
+        pickBinsButton.Click += (_, _) => PickMultipleBins();
+        root.AddView(pickBinsButton);
+
+        convertCueButton = new Button(this) { Text = "Convert CUE/BIN to ISO", Enabled = false };
+        convertCueButton.Click += (_, _) => SaveCueIso();
+        root.AddView(convertCueButton);
+
         root.AddView(new TextView(this) {
-            Text = "Exports disc tracks and their CUE sheet together in a ZIP archive. Supports data and audio tracks, including Mode 2 Form 2. Extract the ZIP to use the BIN/CUE files.",
+            Text = "CUE conversion supports multiple referenced BIN files and extracts the first data track to ISO. Audio tracks are excluded. Mode 2 Form 2 cannot be represented in a plain ISO.",
             TextSize = 13
         });
         SetContentView(root);
     }
 
-    void PickChd()
+    void PickSingle(int request)
     {
         var intent = new Intent(Intent.ActionOpenDocument);
         intent.AddCategory(Intent.CategoryOpenable);
         intent.SetType("*/*");
-        StartActivityForResult(intent, PickChdRequest);
+        StartActivityForResult(intent, request);
+    }
+
+    void PickMultipleBins()
+    {
+        var intent = new Intent(Intent.ActionOpenDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType("*/*");
+        intent.PutExtra(Intent.ExtraAllowMultiple, true);
+        StartActivityForResult(intent, PickBinsRequest);
     }
 
     void SaveArchive()
@@ -68,29 +103,120 @@ public sealed class MainActivity : Activity
         StartActivityForResult(intent, SaveArchiveRequest);
     }
 
+    void SaveCueIso()
+    {
+        var name = Path.GetFileNameWithoutExtension(selectedCueName ?? "disc");
+        var intent = new Intent(Intent.ActionCreateDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType("application/octet-stream");
+        intent.PutExtra(Intent.ExtraTitle, name + ".iso");
+        StartActivityForResult(intent, SaveIsoRequest);
+    }
+
+    string DisplayName(Android.Net.Uri uri)
+    {
+        using var cursor = ContentResolver!.Query(uri, null, null, null, null);
+        if (cursor is not null && cursor.MoveToFirst())
+        {
+            var index = cursor.GetColumnIndex(OpenableColumns.DisplayName);
+            if (index >= 0) return cursor.GetString(index) ?? "input.bin";
+        }
+        return uri.LastPathSegment?.Split('/').LastOrDefault() ?? "input.bin";
+    }
+
+    async Task<string> CopyUriToCache(Android.Net.Uri uri, string name)
+    {
+        try { ContentResolver!.TakePersistableUriPermission(uri, ActivityFlags.GrantReadUriPermission); } catch { }
+        var safeName = Path.GetFileName(name);
+        var path = Path.Combine(CacheDir!.AbsolutePath, Guid.NewGuid().ToString("N") + "-" + safeName);
+        await using var input = ContentResolver!.OpenInputStream(uri) ?? throw new IOException($"Could not open {name}.");
+        await using var output = File.Create(path);
+        await input.CopyToAsync(output);
+        return path;
+    }
+
     protected override async void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
-        if (resultCode != Result.Ok || data?.Data is not Android.Net.Uri uri) return;
-        if (requestCode == PickChdRequest)
+        if (resultCode != Result.Ok || data is null) return;
+
+        if (requestCode == PickChdRequest && data.Data is Android.Net.Uri chdUri)
         {
-            try { ContentResolver!.TakePersistableUriPermission(uri, ActivityFlags.GrantReadUriPermission); } catch { }
-            selectedChdName = uri.LastPathSegment?.Split('/').LastOrDefault() ?? "disc.chd";
-            var local = Path.Combine(CacheDir!.AbsolutePath, "selected-input.chd");
-            await using (var input = ContentResolver!.OpenInputStream(uri) ?? throw new IOException("Could not open the selected CHD."))
-            await using (var output = File.Create(local))
-                await input.CopyToAsync(output);
-            selectedChdPath = local;
-            status.Text = $"Selected: {selectedChdName}";
-            exportButton.Enabled = true;
+            try
+            {
+                selectedChdName = DisplayName(chdUri);
+                selectedChdPath = await CopyUriToCache(chdUri, selectedChdName);
+                status.Text = $"Selected CHD: {selectedChdName}";
+                exportButton.Enabled = true;
+            }
+            catch (Exception ex) { status.Text = $"Could not open CHD: {ex.Message}"; }
         }
-        else if (requestCode == SaveArchiveRequest && selectedChdPath is not null)
+        else if (requestCode == PickCueRequest && data.Data is Android.Net.Uri cueUri)
+        {
+            try
+            {
+                selectedCueName = DisplayName(cueUri);
+                selectedCuePath = await CopyUriToCache(cueUri, selectedCueName);
+                selectedBins.Clear();
+                pickBinsButton.Enabled = true;
+                convertCueButton.Enabled = false;
+                status.Text = $"CUE selected: {selectedCueName}. Now select every BIN file referenced by this CUE.";
+            }
+            catch (Exception ex) { status.Text = $"Could not open CUE: {ex.Message}"; }
+        }
+        else if (requestCode == PickBinsRequest)
+        {
+            try
+            {
+                var uris = new List<Android.Net.Uri>();
+                if (data.ClipData is not null)
+                {
+                    for (var i = 0; i < data.ClipData.ItemCount; i++)
+                        if (data.ClipData.GetItemAt(i)?.Uri is Android.Net.Uri itemUri) uris.Add(itemUri);
+                }
+                else if (data.Data is Android.Net.Uri one) uris.Add(one);
+                if (uris.Count == 0) throw new InvalidDataException("No BIN files were selected.");
+                selectedBins.Clear();
+                foreach (var binUri in uris)
+                {
+                    var name = DisplayName(binUri);
+                    selectedBins[name] = await CopyUriToCache(binUri, name);
+                }
+                convertCueButton.Enabled = selectedCuePath is not null;
+                status.Text = $"Selected {selectedBins.Count} BIN file(s). Ready to convert the CUE data track.";
+            }
+            catch (Exception ex) { status.Text = $"Could not load BIN files: {ex.Message}"; }
+        }
+        else if (requestCode == SaveIsoRequest && selectedCuePath is not null)
+        {
+            convertCueButton.Enabled = false;
+            status.Text = "Converting CUE/BIN data track to ISO…";
+            try
+            {
+                var outputUri = data.Data!;
+                var cuePath = selectedCuePath;
+                var bins = new Dictionary<string, string>(selectedBins, StringComparer.OrdinalIgnoreCase);
+                var tempIso = Path.Combine(CacheDir!.AbsolutePath, Guid.NewGuid().ToString("N") + ".iso");
+                await Task.Run(() =>
+                {
+                    using var output = File.Create(tempIso);
+                    CueBinIsoConverter.Convert(cuePath, bins, output);
+                });
+                await using var source = File.OpenRead(tempIso);
+                await using var destination = ContentResolver!.OpenOutputStream(outputUri) ?? throw new IOException("Could not create the ISO file.");
+                await source.CopyToAsync(destination);
+                status.Text = "CUE/BIN to ISO conversion complete.";
+                try { File.Delete(tempIso); } catch { }
+            }
+            catch (Exception ex) { status.Text = $"CUE conversion failed: {ex.Message}"; }
+            finally { convertCueButton.Enabled = selectedCuePath is not null && selectedBins.Count > 0; }
+        }
+        else if (requestCode == SaveArchiveRequest && selectedChdPath is not null && data.Data is Android.Net.Uri archiveUri)
         {
             exportButton.Enabled = false;
             status.Text = "Extracting disc tracks and creating BIN/CUE archive…";
             try
             {
-                var outputUri = uri;
                 var sourcePath = selectedChdPath;
                 var baseName = Path.GetFileNameWithoutExtension(selectedChdName ?? "disc");
                 var archivePath = Path.Combine(CacheDir!.AbsolutePath, baseName + "-bin-cue.zip");
@@ -109,19 +235,13 @@ public sealed class MainActivity : Activity
                             if (files.Count == 0) throw new InvalidDataException("No track files were extracted.");
                             using var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create);
                             foreach (var file in files)
-                            {
-                                var entryName = Path.GetFileName(file);
-                                archive.CreateEntryFromFile(file, entryName, CompressionLevel.NoCompression);
-                            }
+                                archive.CreateEntryFromFile(file, Path.GetFileName(file), CompressionLevel.NoCompression);
                         }
                     }
-                    finally
-                    {
-                        try { Directory.Delete(extractDir, true); } catch { }
-                    }
+                    finally { try { Directory.Delete(extractDir, true); } catch { } }
                 });
                 await using var archiveInput = File.OpenRead(archivePath);
-                await using var destination = ContentResolver!.OpenOutputStream(outputUri) ?? throw new IOException("Could not create the ZIP file.");
+                await using var destination = ContentResolver!.OpenOutputStream(archiveUri) ?? throw new IOException("Could not create the ZIP file.");
                 await archiveInput.CopyToAsync(destination);
                 status.Text = "BIN/CUE export complete. Extract the ZIP to access the disc files.";
             }
