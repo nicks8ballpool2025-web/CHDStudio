@@ -157,7 +157,35 @@ public sealed class MainActivity : Activity
         StartActivityForResult(intent, SaveArchiveRequest);
     }
 
-    void SaveCueIso()
+    async void SaveCueIso()
+    {
+        if (selectedCuePath is null || selectedBins.Count == 0) return;
+        convertCueButton.Enabled = false;
+        status.Text = "Checking the data track for Mode 2 Form 2 sectors…";
+        try
+        {
+            var cuePath = selectedCuePath;
+            var bins = new Dictionary<string, string>(selectedBins, StringComparer.OrdinalIgnoreCase);
+            var form2Count = await Task.Run(() => CueBinIsoConverter.CountMode2Form2Sectors(cuePath, bins));
+            if (form2Count > 0)
+            {
+                new AlertDialog.Builder(this)
+                    .SetTitle("Potential data loss")
+                    .SetMessage($"The selected data track contains {form2Count:N0} Mode 2 Form 2 sector(s). A standard ISO keeps only 2048 of each sector's 2324 user bytes. The resulting ISO may not work correctly or may be missing game data.\n\nKeep the original CUE/BIN ZIP for a complete copy. Do you want to continue anyway?")
+                    .SetNegativeButton("Cancel", (_, _) => { status.Text = "ISO conversion cancelled. Your original CUE/BIN files are unchanged."; })
+                    .SetPositiveButton("Continue to ISO", (_, _) => CreateIsoDocument())
+                    .Show();
+            }
+            else
+            {
+                CreateIsoDocument();
+            }
+        }
+        catch (Exception ex) { status.Text = $"CUE pre-conversion check failed: {ex.Message}"; }
+        finally { convertCueButton.Enabled = selectedCuePath is not null && selectedBins.Count > 0; }
+    }
+
+    void CreateIsoDocument()
     {
         var name = Path.GetFileNameWithoutExtension(selectedCueName ?? "disc");
         var intent = new Intent(Intent.ActionCreateDocument);
