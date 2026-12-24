@@ -36,11 +36,10 @@ jobs:
         shell: bash
         run: |
           KEYSTORE="$RUNNER_TEMP/chd-studio-mobile.keystore"
-          KEY_PASSWORD="$(openssl rand -hex 16)"
           STORE_PASSWORD="$(openssl rand -hex 16)"
-          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD" -alias chdstudio -keypass "$KEY_PASSWORD" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CHD Studio Mobile, OU=Android, O=PureLogicCode, C=GB"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -storetype PKCS12 -storepass "$STORE_PASSWORD" -alias chdstudio -keypass "$STORE_PASSWORD" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CHD Studio Mobile, OU=Android, O=PureLogicCode, C=GB"
           echo "CHD_KEYSTORE=$KEYSTORE" >> "$GITHUB_ENV"
-          echo "CHD_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "CHD_KEY_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
           echo "CHD_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
       - name: Build and sign Android APK
         run: |
