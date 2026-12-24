@@ -13,6 +13,51 @@ internal static class CueBinIsoConverter
         public long? Index01 { get; set; }
     }
 
+    public static int CountMode2Form2Sectors(string cuePath, IReadOnlyDictionary<string, string> binFiles)
+    {
+        var tracks = Parse(File.ReadAllLines(cuePath));
+        var data = tracks.FirstOrDefault(t => t.Type.StartsWith("MODE2/", StringComparison.OrdinalIgnoreCase));
+        if (data is null) return 0;
+
+        var key = Path.GetFileName(data.FileName);
+        var binPath = binFiles.FirstOrDefault(p => string.Equals(Path.GetFileName(p.Key), key, StringComparison.OrdinalIgnoreCase)).Value;
+        if (string.IsNullOrEmpty(binPath))
+            throw new FileNotFoundException($"Select the BIN file referenced by the CUE sheet: {key}");
+
+        var start = data.Index01 ?? throw new InvalidDataException($"Track {data.Number} has no INDEX 01.");
+        var next = tracks.Where(t => t.FileName.Equals(data.FileName, StringComparison.OrdinalIgnoreCase)
+                                  && t.Number > data.Number)
+            .Select(t => t.Index00 ?? t.Index01)
+            .Where(v => v.HasValue && v.Value > start)
+            .Select(v => v!.Value).DefaultIfEmpty(-1).Min();
+
+        const int sectorSize = 2352;
+        using var input = new FileStream(binPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024);
+        var startByte = checked(start * sectorSize);
+        var endByte = next >= 0 ? checked(next * sectorSize) : input.Length;
+        if (startByte > input.Length || endByte > input.Length || endByte < startByte)
+            throw new InvalidDataException("CUE track boundaries exceed the BIN file size.");
+        var remaining = endByte - startByte;
+        if (remaining == 0 || remaining % sectorSize != 0)
+            throw new InvalidDataException("The selected track has an incomplete sector in its BIN file.");
+
+        input.Position = startByte;
+        var raw = new byte[sectorSize];
+        var count = 0;
+        long sector = 0;
+        while (remaining > 0)
+        {
+            input.ReadExactly(raw);
+            if (raw[15] != 2) throw new InvalidDataException($"Sector {sector} is not Mode 2.");
+            if (raw[16] != raw[20] || raw[17] != raw[21] || raw[18] != raw[22] || raw[19] != raw[23])
+                throw new InvalidDataException($"Invalid Mode 2 subheader at sector {sector}.");
+            if ((raw[18] & 0x20) != 0) count++;
+            remaining -= sectorSize;
+            sector++;
+        }
+        return count;
+    }
+
     public static int Convert(string cuePath, IReadOnlyDictionary<string, string> binFiles, Stream output)
     {
         var tracks = Parse(File.ReadAllLines(cuePath));
