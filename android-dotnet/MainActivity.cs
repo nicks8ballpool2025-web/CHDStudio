@@ -88,7 +88,7 @@ public sealed class MainActivity : Activity
         root.AddView(packageCueButton);
 
         root.AddView(new TextView(this) {
-            Text = "ISO conversion extracts the first data track and cannot represent Mode 2 Form 2 sectors. Use the ZIP option to preserve the original CUE and all selected BIN files, including audio and mixed sector formats.",
+            Text = "ISO conversion extracts the first data track. Mode 2 Form 2 sectors are converted lossily (only 2048 of 2324 user bytes are kept). Use the ZIP option to preserve the original CUE and all selected BIN files, including audio and every sector byte.",
             TextSize = 13
         });
         SetContentView(scroll);
@@ -333,15 +333,17 @@ public sealed class MainActivity : Activity
                 var cuePath = selectedCuePath;
                 var bins = new Dictionary<string, string>(selectedBins, StringComparer.OrdinalIgnoreCase);
                 var tempIso = Path.Combine(CacheDir!.AbsolutePath, Guid.NewGuid().ToString("N") + ".iso");
-                await Task.Run(() =>
+                var form2Sectors = await Task.Run(() =>
                 {
                     using var output = File.Create(tempIso);
-                    CueBinIsoConverter.Convert(cuePath, bins, output);
+                    return CueBinIsoConverter.Convert(cuePath, bins, output);
                 });
                 await using var source = File.OpenRead(tempIso);
                 await using var destination = ContentResolver!.OpenOutputStream(outputUri) ?? throw new IOException("Could not create the ISO file.");
                 await source.CopyToAsync(destination);
-                status.Text = "CUE/BIN to ISO conversion complete.";
+                status.Text = form2Sectors > 0
+                    ? $"ISO created with a warning: {form2Sectors:N0} Mode 2 Form 2 sector(s) were shortened from 2324 to 2048 bytes. This is lossy; keep the original CUE/BIN ZIP for full preservation."
+                    : "CUE/BIN to ISO conversion complete.";
                 try { File.Delete(tempIso); } catch { }
             }
             catch (Exception ex) { status.Text = $"CUE conversion failed: {ex.Message}"; }
