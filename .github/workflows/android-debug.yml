@@ -20,7 +20,13 @@ jobs:
           java-version: "21"
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "11.0.x"
+          dotnet-version: |
+            8.0.x
+            11.0.x
+      - name: Fetch PS2 fPKG engine and prepare LibOrbisPkg
+        run: |
+          git clone --depth 1 https://github.com/spiral009/easy-ps2-fpkg.git .build/easy-ps2-fpkg
+          bash .build/easy-ps2-fpkg/scripts/fetch-liborbispkg.sh
       - name: Install Android SDK packages
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
