@@ -13,5 +13,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="CHDSharp" Version="1.7.9" />
+    <ProjectReference Include="../.build/easy-ps2-fpkg/src/Ps2Fpkg.Core/Ps2Fpkg.Core.csproj" />
   </ItemGroup>
 </Project>
