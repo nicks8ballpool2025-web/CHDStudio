@@ -295,6 +295,7 @@ public sealed class MainActivity : Activity
             try
             {
                 selectedPs2IsoPath = await CopyUriToCache(ps2IsoUri, DisplayName(ps2IsoUri));
+                lastCreatedIsoPath = null;
                 createPkgButton.Text = "Create PS2 fPKG from selected ISO";
                 createPkgButton.Enabled = true;
                 status.Text = "PS2 ISO selected. Ready to create an installable fPKG.";
