@@ -17,16 +17,16 @@ object CueToIsoConverter {
         var current: Track? = null
         for (raw in cueText.lineSequence()) {
             val line = raw.trim()
-            val fileMatch = Regex("""(?i)^FILE\\s+"([^"]+)"\\s+\\S+""").find(line)
+            val fileMatch = Regex("""(?i)^FILE\s+"([^"]+)"\s+\S+""").find(line)
             if (fileMatch != null) { currentFile = fileMatch.groupValues[1]; current = null; continue }
-            val trackMatch = Regex("""(?i)^TRACK\\s+(\\d+)\\s+(\\S+)""").find(line)
+            val trackMatch = Regex("""(?i)^TRACK\s+(\d+)\s+(\S+)""").find(line)
             if (trackMatch != null) {
                 val file = currentFile ?: error("CUE TRACK appears before FILE.")
                 current = Track(trackMatch.groupValues[1].toInt(), trackMatch.groupValues[2].uppercase(), file)
                 tracks += current
                 continue
             }
-            val indexMatch = Regex("""(?i)^INDEX\\s+(00|01)\\s+(\\d{2}):(\\d{2}):(\\d{2})""").find(line)
+            val indexMatch = Regex("""(?i)^INDEX\s+(00|01)\s+(\d{2}):(\d{2}):(\d{2})""").find(line)
             if (indexMatch != null && current != null) {
                 val frame = (indexMatch.groupValues[2].toLong() * 60 + indexMatch.groupValues[3].toLong()) * 75 + indexMatch.groupValues[4].toLong()
                 if (indexMatch.groupValues[1] == "00") current.index00 = frame else current.index01 = frame
