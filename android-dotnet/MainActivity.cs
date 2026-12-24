@@ -24,6 +24,7 @@ public sealed class MainActivity : Activity
     const int PickBinsRequest = 1005;
     const int SaveIsoRequest = 1006;
     const int SaveCueArchiveRequest = 1007;
+    const int PickZipRequest = 1008;
     string? selectedChdName;
     string? selectedChdPath;
     string? selectedCueName;
@@ -66,7 +67,10 @@ public sealed class MainActivity : Activity
         inspectChdButton.Click += (_, _) => InspectSelectedChd();
         root.AddView(inspectChdButton);
 
-        root.AddView(new TextView(this) { Text = "CUE + multiple BIN files to ISO", TextSize = 18 });
+        root.AddView(new TextView(this) { Text = "CUE / BIN / ZIP to ISO", TextSize = 18 });
+        var pickZip = new Button(this) { Text = "Choose ZIP archive (CUE + BIN) to ISO" };
+        pickZip.Click += (_, _) => PickSingle(PickZipRequest);
+        root.AddView(pickZip);
         var pickCue = new Button(this) { Text = "Choose CUE sheet" };
         pickCue.Click += (_, _) => PickSingle(PickCueRequest);
         root.AddView(pickCue);
@@ -224,6 +228,47 @@ public sealed class MainActivity : Activity
                 status.Text = $"CUE selected: {selectedCueName}. Now select every BIN file referenced by this CUE.";
             }
             catch (Exception ex) { status.Text = $"Could not open CUE: {ex.Message}"; }
+        }
+        else if (requestCode == PickZipRequest && data.Data is Android.Net.Uri zipUri)
+        {
+            try
+            {
+                status.Text = "Opening ZIP and locating its CUE/BIN files…";
+                var zipName = DisplayName(zipUri);
+                var zipPath = await CopyUriToCache(zipUri, zipName);
+                var extractDir = Path.Combine(CacheDir!.AbsolutePath, "zip-input-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(extractDir);
+                using (var archive = ZipFile.OpenRead(zipPath))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.Name)) continue;
+                        var safeName = Path.GetFileName(entry.FullName);
+                        if (string.IsNullOrWhiteSpace(safeName)) continue;
+                        var destination = Path.Combine(extractDir, safeName);
+                        await using var source = entry.Open();
+                        await using var target = File.Create(destination);
+                        await source.CopyToAsync(target);
+                    }
+                }
+                var cues = Directory.GetFiles(extractDir, "*.cue", SearchOption.TopDirectoryOnly);
+                if (cues.Length != 1)
+                    throw new InvalidDataException(cues.Length == 0
+                        ? "The ZIP must contain a CUE sheet and its BIN file(s)."
+                        : "The ZIP contains multiple CUE sheets. Select one CUE/BIN set at a time.");
+                selectedCuePath = cues[0];
+                selectedCueName = Path.GetFileName(cues[0]);
+                selectedBins.Clear();
+                foreach (var bin in Directory.GetFiles(extractDir).Where(p => p.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)))
+                    selectedBins[Path.GetFileName(bin)] = bin;
+                if (selectedBins.Count == 0)
+                    throw new InvalidDataException("No BIN files were found in the ZIP.");
+                pickBinsButton.Enabled = true;
+                convertCueButton.Enabled = true;
+                packageCueButton.Enabled = true;
+                status.Text = $"ZIP loaded: {selectedCueName} and {selectedBins.Count} BIN file(s). Ready to convert to ISO.";
+            }
+            catch (Exception ex) { status.Text = $"ZIP import failed: {ex.Message}"; }
         }
         else if (requestCode == PickBinsRequest)
         {
