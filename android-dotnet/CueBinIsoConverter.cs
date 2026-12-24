@@ -13,7 +13,7 @@ internal static class CueBinIsoConverter
         public long? Index01 { get; set; }
     }
 
-    public static void Convert(string cuePath, IReadOnlyDictionary<string, string> binFiles, Stream output)
+    public static int Convert(string cuePath, IReadOnlyDictionary<string, string> binFiles, Stream output)
     {
         var tracks = Parse(File.ReadAllLines(cuePath));
         var data = tracks.FirstOrDefault(t => t.Type.StartsWith("MODE1/", StringComparison.OrdinalIgnoreCase)
@@ -58,6 +58,7 @@ internal static class CueBinIsoConverter
         var raw = new byte[sectorSize];
         var cooked = new byte[2048];
         long sector = 0;
+        var form2Sectors = 0;
         while (remaining > 0)
         {
             input.ReadExactly(raw);
@@ -70,8 +71,10 @@ internal static class CueBinIsoConverter
                 if (raw[15] != 2) throw new InvalidDataException($"Sector {sector} is not Mode 2.");
                 if (raw[16] != raw[20] || raw[17] != raw[21] || raw[18] != raw[22] || raw[19] != raw[23])
                     throw new InvalidDataException($"Invalid Mode 2 subheader at sector {sector}.");
-                if ((raw[18] & 0x20) != 0)
-                    throw new InvalidDataException($"Mode 2 Form 2 sector {sector} cannot be stored in a plain ISO.");
+                // Mode 2 Form 2 carries 2324 user bytes. A plain ISO stores
+                // only 2048 bytes per sector, so keep the first 2048 bytes
+                // as a best-effort conversion and report the lossy sectors.
+                if ((raw[18] & 0x20) != 0) form2Sectors++;
             }
             Buffer.BlockCopy(raw, offset, cooked, 0, 2048);
             output.Write(cooked, 0, cooked.Length);
@@ -80,6 +83,7 @@ internal static class CueBinIsoConverter
         }
         if (sector == 0) throw new InvalidDataException("No data sectors were written.");
         output.Flush();
+        return form2Sectors;
     }
 
     private static List<CueTrack> Parse(IEnumerable<string> lines)
