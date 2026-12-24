@@ -32,13 +32,25 @@ jobs:
           "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - name: Install .NET Android workload
         run: dotnet workload install android
-      - name: Build Android APK
-        run: dotnet publish android-dotnet/CHDStudioMobile.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk
-      - name: Locate APK
+      - name: Create temporary APK signing key
+        shell: bash
+        run: |
+          KEYSTORE="$RUNNER_TEMP/chd-studio-mobile.keystore"
+          KEY_PASSWORD="$(openssl rand -hex 16)"
+          STORE_PASSWORD="$(openssl rand -hex 16)"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD" -alias chdstudio -keypass "$KEY_PASSWORD" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=CHD Studio Mobile, OU=Android, O=PureLogicCode, C=GB"
+          echo "CHD_KEYSTORE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "CHD_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "CHD_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
+      - name: Build and sign Android APK
+        run: |
+          dotnet publish android-dotnet/CHDStudioMobile.csproj -f net11.0-android -c Release -p:AndroidPackageFormat=apk -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$CHD_KEYSTORE" -p:AndroidSigningKeyAlias=chdstudio -p:AndroidSigningKeyPass="$CHD_KEY_PASSWORD" -p:AndroidSigningStorePass="$CHD_STORE_PASSWORD"
+      - name: Locate and verify signed APK
         id: apk
         run: |
           APK="$(find android-dotnet/bin/Release/net11.0-android -type f -name '*.apk' | head -n 1)"
           test -n "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
           echo "path=$APK" >> "$GITHUB_OUTPUT"
       - name: Upload APK
         uses: actions/upload-artifact@v4
