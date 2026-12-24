@@ -1,9 +1,9 @@
 using Android.App;
 using Android.Content;
 using Android.OS;
-using Android.Views;
 using Android.Widget;
 using CHDSharp;
+using System.IO.Compression;
 
 namespace CHDStudioMobile;
 
@@ -17,11 +17,11 @@ namespace CHDStudioMobile;
 public sealed class MainActivity : Activity
 {
     const int PickChdRequest = 1001;
-    const int SaveIsoRequest = 1002;
+    const int SaveArchiveRequest = 1003;
     string? selectedChdName;
     string? selectedChdPath;
     TextView status = null!;
-    Button convertButton = null!;
+    Button exportButton = null!;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -37,14 +37,14 @@ public sealed class MainActivity : Activity
         var pick = new Button(this) { Text = "Choose CHD file" };
         pick.Click += (_, _) => PickChd();
         root.AddView(pick);
-        status = new TextView(this) { Text = "Select a PlayStation CHD image to convert its first data track to ISO.", TextSize = 15 };
+        status = new TextView(this) { Text = "Select a PlayStation CHD image to extract its tracks.", TextSize = 15 };
         status.SetPadding(0, 20, 0, 20);
         root.AddView(status);
-        convertButton = new Button(this) { Text = "Convert CHD to ISO", Enabled = false };
-        convertButton.Click += (_, _) => SaveIso();
-        root.AddView(convertButton);
+        exportButton = new Button(this) { Text = "Export CHD to BIN/CUE ZIP", Enabled = false };
+        exportButton.Click += (_, _) => SaveArchive();
+        root.AddView(exportButton);
         root.AddView(new TextView(this) {
-            Text = "CHD decoding uses the managed CHDSharp library. ISO output contains the first supported data track only; CD audio tracks are not included.",
+            Text = "Exports disc tracks and their CUE sheet together in a ZIP archive. Supports data and audio tracks, including Mode 2 Form 2. Extract the ZIP to use the BIN/CUE files.",
             TextSize = 13
         });
         SetContentView(root);
@@ -58,14 +58,14 @@ public sealed class MainActivity : Activity
         StartActivityForResult(intent, PickChdRequest);
     }
 
-    void SaveIso()
+    void SaveArchive()
     {
-        var name = (selectedChdName ?? "disc").Replace(".chd", "", StringComparison.OrdinalIgnoreCase) + ".iso";
+        var name = Path.GetFileNameWithoutExtension(selectedChdName ?? "disc");
         var intent = new Intent(Intent.ActionCreateDocument);
         intent.AddCategory(Intent.CategoryOpenable);
-        intent.SetType("application/octet-stream");
-        intent.PutExtra(Intent.ExtraTitle, name);
-        StartActivityForResult(intent, SaveIsoRequest);
+        intent.SetType("application/zip");
+        intent.PutExtra(Intent.ExtraTitle, name + "-bin-cue.zip");
+        StartActivityForResult(intent, SaveArchiveRequest);
     }
 
     protected override async void OnActivityResult(int requestCode, Result resultCode, Intent? data)
@@ -82,23 +82,51 @@ public sealed class MainActivity : Activity
                 await input.CopyToAsync(output);
             selectedChdPath = local;
             status.Text = $"Selected: {selectedChdName}";
-            convertButton.Enabled = true;
+            exportButton.Enabled = true;
         }
-        else if (requestCode == SaveIsoRequest && selectedChdPath is not null)
+        else if (requestCode == SaveArchiveRequest && selectedChdPath is not null)
         {
-            convertButton.Enabled = false;
-            status.Text = "Converting CHD data track to ISO…";
+            exportButton.Enabled = false;
+            status.Text = "Extracting disc tracks and creating BIN/CUE archive…";
             try
             {
+                var outputUri = uri;
+                var sourcePath = selectedChdPath;
+                var baseName = Path.GetFileNameWithoutExtension(selectedChdName ?? "disc");
+                var archivePath = Path.Combine(CacheDir!.AbsolutePath, baseName + "-bin-cue.zip");
                 await Task.Run(() =>
                 {
-                    using var output = ContentResolver!.OpenOutputStream(uri) ?? throw new IOException("Could not create the ISO file.");
-                    ChdIsoConverter.Convert(selectedChdPath, output);
+                    var extractDir = Path.Combine(CacheDir!.AbsolutePath, "chd-extract-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(extractDir);
+                    try
+                    {
+                        var openError = ChdFile.Open(sourcePath, out var chd);
+                        if (openError != CHDSharp.Models.ChdError.Chderrnone || chd is null)
+                            throw new InvalidDataException($"CHD could not be opened ({openError}).");
+                        using (chd)
+                        {
+                            var files = chd.ExtractToDirectory(extractDir, baseName);
+                            if (files.Count == 0) throw new InvalidDataException("No track files were extracted.");
+                            using var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create);
+                            foreach (var file in files)
+                            {
+                                var entryName = Path.GetFileName(file);
+                                archive.CreateEntryFromFile(file, entryName, CompressionLevel.NoCompression);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        try { Directory.Delete(extractDir, true); } catch { }
+                    }
                 });
-                status.Text = "ISO conversion complete. Audio tracks are not included.";
+                await using var archiveInput = File.OpenRead(archivePath);
+                await using var destination = ContentResolver!.OpenOutputStream(outputUri) ?? throw new IOException("Could not create the ZIP file.");
+                await archiveInput.CopyToAsync(destination);
+                status.Text = "BIN/CUE export complete. Extract the ZIP to access the disc files.";
             }
-            catch (Exception ex) { status.Text = $"Conversion failed: {ex.Message}"; }
-            finally { convertButton.Enabled = true; }
+            catch (Exception ex) { status.Text = $"Export failed: {ex.Message}"; }
+            finally { exportButton.Enabled = true; }
         }
     }
 }
