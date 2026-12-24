@@ -22,6 +22,7 @@ public sealed class MainActivity : Activity
     const int PickCueRequest = 1004;
     const int PickBinsRequest = 1005;
     const int SaveIsoRequest = 1006;
+    const int SaveCueArchiveRequest = 1007;
     string? selectedChdName;
     string? selectedChdPath;
     string? selectedCueName;
@@ -31,6 +32,7 @@ public sealed class MainActivity : Activity
     Button exportButton = null!;
     Button pickBinsButton = null!;
     Button convertCueButton = null!;
+    Button packageCueButton = null!;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -69,8 +71,12 @@ public sealed class MainActivity : Activity
         convertCueButton.Click += (_, _) => SaveCueIso();
         root.AddView(convertCueButton);
 
+        packageCueButton = new Button(this) { Text = "Package original CUE + BIN files into ZIP", Enabled = false };
+        packageCueButton.Click += (_, _) => SaveCueArchive();
+        root.AddView(packageCueButton);
+
         root.AddView(new TextView(this) {
-            Text = "CUE conversion supports multiple referenced BIN files and extracts the first data track to ISO. Audio tracks are excluded. Mode 2 Form 2 cannot be represented in a plain ISO.",
+            Text = "ISO conversion extracts the first data track and cannot represent Mode 2 Form 2 sectors. Use the ZIP option to preserve the original CUE and all selected BIN files, including audio and mixed sector formats.",
             TextSize = 13
         });
         SetContentView(root);
@@ -111,6 +117,16 @@ public sealed class MainActivity : Activity
         intent.SetType("application/octet-stream");
         intent.PutExtra(Intent.ExtraTitle, name + ".iso");
         StartActivityForResult(intent, SaveIsoRequest);
+    }
+
+    void SaveCueArchive()
+    {
+        var name = Path.GetFileNameWithoutExtension(selectedCueName ?? "disc");
+        var intent = new Intent(Intent.ActionCreateDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType("application/zip");
+        intent.PutExtra(Intent.ExtraTitle, name + "-original-bin-cue.zip");
+        StartActivityForResult(intent, SaveCueArchiveRequest);
     }
 
     string DisplayName(Android.Net.Uri uri)
@@ -183,9 +199,39 @@ public sealed class MainActivity : Activity
                     selectedBins[name] = await CopyUriToCache(binUri, name);
                 }
                 convertCueButton.Enabled = selectedCuePath is not null;
-                status.Text = $"Selected {selectedBins.Count} BIN file(s). Ready to convert the CUE data track.";
+                packageCueButton.Enabled = selectedCuePath is not null;
+                status.Text = $"Selected {selectedBins.Count} BIN file(s). Ready to convert or package the original disc files.";
             }
             catch (Exception ex) { status.Text = $"Could not load BIN files: {ex.Message}"; }
+        }
+        else if (requestCode == SaveCueArchiveRequest && selectedCuePath is not null && data.Data is Android.Net.Uri cueArchiveUri)
+        {
+            packageCueButton.Enabled = false;
+            status.Text = "Packaging original CUE and BIN files without changing their contents…";
+            var tempZip = Path.Combine(CacheDir!.AbsolutePath, Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                var cuePath = selectedCuePath;
+                var cueName = Path.GetFileName(selectedCueName ?? "disc.cue");
+                var bins = new Dictionary<string, string>(selectedBins, StringComparer.OrdinalIgnoreCase);
+                await Task.Run(() =>
+                {
+                    using var archive = ZipFile.Open(tempZip, ZipArchiveMode.Create);
+                    archive.CreateEntryFromFile(cuePath, cueName, CompressionLevel.NoCompression);
+                    foreach (var pair in bins)
+                        archive.CreateEntryFromFile(pair.Value, Path.GetFileName(pair.Key), CompressionLevel.NoCompression);
+                });
+                await using var source = File.OpenRead(tempZip);
+                await using var destination = ContentResolver!.OpenOutputStream(cueArchiveUri) ?? throw new IOException("Could not create the ZIP file.");
+                await source.CopyToAsync(destination);
+                status.Text = "Original CUE/BIN ZIP created. All selected files were copied without conversion.";
+            }
+            catch (Exception ex) { status.Text = $"CUE/BIN ZIP failed: {ex.Message}"; }
+            finally
+            {
+                try { File.Delete(tempZip); } catch { }
+                packageCueButton.Enabled = selectedCuePath is not null && selectedBins.Count > 0;
+            }
         }
         else if (requestCode == SaveIsoRequest && selectedCuePath is not null)
         {
