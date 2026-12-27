@@ -27,6 +27,7 @@ public sealed class MainActivity : Activity
     const int PickZipRequest = 1008;
     const int PickPs2IsoRequest = 1009;
     const int SavePkgRequest = 1010;
+    const int SaveOriginalChdRequest = 1011;
     string? selectedChdName;
     string? selectedChdPath;
     string? selectedCueName;
@@ -44,6 +45,7 @@ public sealed class MainActivity : Activity
     Button convertCueButton = null!;
     Button packageCueButton = null!;
     Button inspectChdButton = null!;
+    Button exportOriginalChdButton = null!;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -74,6 +76,15 @@ public sealed class MainActivity : Activity
         inspectChdButton = new Button(this) { Text = "Inspect CHD tracks and image info", Enabled = false };
         inspectChdButton.Click += (_, _) => InspectSelectedChd();
         root.AddView(inspectChdButton);
+
+        root.AddView(new TextView(this) { Text = "PS1 games for SwanStationPS5", TextSize = 18 });
+        root.AddView(new TextView(this) { Text = "SwanStationPS5 is a separate PS1 emulator for compatible jailbroken PS5 consoles. It supports CHD directly, so exporting the original CHD unchanged is the safest option. This does not create a PS2 fPKG.", TextSize = 13 });
+        exportOriginalChdButton = new Button(this) { Text = "Export original PS1 CHD unchanged", Enabled = false };
+        exportOriginalChdButton.Click += (_, _) => SaveOriginalChd();
+        root.AddView(exportOriginalChdButton);
+        var swanGuide = new Button(this) { Text = "SwanStationPS5 setup instructions" };
+        swanGuide.Click += (_, _) => StartActivity(new Intent(Intent.ActionView, Android.Net.Uri.Parse("https://github.com/darkxex/SwanStationPS5")));
+        root.AddView(swanGuide);
 
         root.AddView(new TextView(this) { Text = "CUE / BIN / ZIP to ISO", TextSize = 18 });
         var pickZip = new Button(this) { Text = "Choose ZIP archive (CUE + BIN) to ISO" };
@@ -171,6 +182,16 @@ public sealed class MainActivity : Activity
         intent.SetType("*/*");
         intent.PutExtra(Intent.ExtraAllowMultiple, true);
         StartActivityForResult(intent, PickBinsRequest);
+    }
+
+    void SaveOriginalChd()
+    {
+        if (selectedChdPath is null || !File.Exists(selectedChdPath)) return;
+        var intent = new Intent(Intent.ActionCreateDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType("application/octet-stream");
+        intent.PutExtra(Intent.ExtraTitle, Path.GetFileName(selectedChdName ?? "ps1-game.chd"));
+        StartActivityForResult(intent, SaveOriginalChdRequest);
     }
 
     void SaveArchive()
@@ -301,6 +322,7 @@ public sealed class MainActivity : Activity
                 status.Text = $"Selected CHD: {selectedChdName}";
                 exportButton.Enabled = true;
                 inspectChdButton.Enabled = true;
+                exportOriginalChdButton.Enabled = true;
             }
             catch (Exception ex) { status.Text = $"Could not open CHD: {ex.Message}"; }
         }
@@ -481,6 +503,20 @@ public sealed class MainActivity : Activity
                 try { Directory.Delete(outputDir, true); } catch { }
                 createPkgButton.Enabled = (lastCreatedIsoPath is not null && File.Exists(lastCreatedIsoPath)) || (selectedPs2IsoPath is not null && File.Exists(selectedPs2IsoPath));
             }
+        }
+        else if (requestCode == SaveOriginalChdRequest && selectedChdPath is not null && data.Data is Android.Net.Uri originalChdUri)
+        {
+            exportOriginalChdButton.Enabled = false;
+            status.Text = "Copying the original CHD unchanged for SwanStationPS5…";
+            try
+            {
+                await using var source = File.OpenRead(selectedChdPath);
+                await using var destination = ContentResolver!.OpenOutputStream(originalChdUri) ?? throw new IOException("Could not create the CHD file.");
+                await source.CopyToAsync(destination);
+                status.Text = "Original CHD exported unchanged. Copy it into /data/SwanStationPS5/games/<Game name>/ on your PS5. SwanStationPS5 supports CHD directly; no ISO conversion is needed.";
+            }
+            catch (Exception ex) { status.Text = $"PS1 CHD export failed: {ex.Message}"; }
+            finally { exportOriginalChdButton.Enabled = selectedChdPath is not null && File.Exists(selectedChdPath); }
         }
         else if (requestCode == SaveArchiveRequest && selectedChdPath is not null && data.Data is Android.Net.Uri archiveUri)
         {
